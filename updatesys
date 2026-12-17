@@ -1,40 +1,79 @@
 #!/bin/bash
 
-# 設定為非互動模式，避免背景執行時因詢問視窗而卡住 / Set to non-interactive mode to prevent the process from getting stuck on prompt windows during background execution.
+LOG_FILE="/var/log/updatesys.log"
+LOCK_FILE="/run/updatesys.lock"
+
+# --- 前景啟動區塊：自動切換至背景執行 ---
+if [[ "$1" != "--bg" ]]; then
+    # 1. 先在前景完成 sudo 驗證，避免背景無法輸入密碼或長時間更新導致權限逾時
+    sudo -v || exit 1
+
+    # 2. 檢查是否已有 updatesys 正在背景執行，防止重複觸發
+    if ! sudo flock -n "$LOCK_FILE" true 2>/dev/null; then
+        echo "⚠️ updatesys 目前已在背景執行中，請勿重複啟動。"
+        echo "📄 查看進度：tail -f $LOG_FILE"
+        exit 1
+    fi
+
+    # 3. 取得腳本絕對路徑，直接以 root 身分丟入背景並脫離終端機
+    SCRIPT_PATH="$(readlink -f "$0")"
+    sudo nohup "$SCRIPT_PATH" --bg </dev/null >/dev/null 2>&1 &
+
+    echo "✅ 系統更新已在背景啟動（即使 Tailscale 斷線也會繼續完成）！"
+    echo "📄 即時查看進度：tail -f $LOG_FILE"
+    exit 0
+fi
+
+# --- 以下皆在背景執行（已具備 root 權限）---
+# 取得檔案鎖，確保同一時間只會跑一個實例
+exec 200>"$LOCK_FILE"
+flock -n 200 || exit 1
+
+# 將所有標準輸出與錯誤訊息寫入紀錄檔
+exec > "$LOG_FILE" 2>&1
+
+# 非互動模式與自動重啟服務設定，防止背景執行時卡在詢問畫面
 export DEBIAN_FRONTEND=noninteractive
+export NEEDRESTART_MODE=a
 APT_OPTS="-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+
+echo "======================================="
+echo "開始時間：$(date '+%Y-%m-%d %H:%M:%S')"
+echo "======================================="
 
 # 1. 更新軟體源列表
 echo "--- Updating software repositories, 正在更新軟體源 (apt update) ---"
-sudo apt update
+apt update
 
-# 2. 列出所需更新軟體 (已補上遺漏的 echo)
+# 2. 列出所需更新軟體
 echo "--- List software repositories, 列出所需更新軟體 (apt list --upgradable) ---"
 apt list --upgradable
 
 # 3. 升級現有軟體包
 echo "--- Upgrading software packages, 正在升級軟體包 (apt upgrade) ---"
-sudo -E apt upgrade -y $APT_OPTS
+apt upgrade -y $APT_OPTS
 
 # 4. 處理依賴關係更新
 echo "--- Handle dependency updates, 正在進行依賴關係升級 (dist-upgrade) ---"
-sudo -E apt-get dist-upgrade -y $APT_OPTS
+apt-get dist-upgrade -y $APT_OPTS
 
 # 5. 清理過期的暫存安裝檔
 echo "--- Clean up expired staging files, 正在清理暫存檔 (apt clean) ---"
-sudo apt-get clean
+apt-get clean
 
 # 6. 移除不再需要的孤立軟體包
 echo "--- Remove orphaned software packages, 正在移除自動安裝但不再需要的軟體 (autoremove) ---"
-sudo apt-get autoremove -y
+apt-get autoremove -y
 
 # 7. 檢查 docker 指令是否存在
 if command -v docker &> /dev/null; then
     echo "--- Cleaning up unused Docker resources, 正在清理 Docker 無用資源 ---"
-    sudo docker system prune -f
+    docker system prune -f
 else
     echo "--- Skipping Docker cleanup, 跳過 Docker 清理 (未偵測到 Docker) ---"
 fi
 
-echo "---------------------------------------"
+echo "======================================="
 echo "System update and cleanup complete! 系統更新與清理完成！"
+echo "結束時間：$(date '+%Y-%m-%d %H:%M:%S')"
+echo "======================================="
