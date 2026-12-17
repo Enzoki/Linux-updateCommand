@@ -1,30 +1,34 @@
 #!/bin/bash
 
-# 1. Update the software repository list 更新軟體源列表
+# 設定為非互動模式，避免背景執行時因詢問視窗而卡住 / Set to non-interactive mode to prevent the process from getting stuck on prompt windows during background execution.
+export DEBIAN_FRONTEND=noninteractive
+APT_OPTS="-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+
+# 1. 更新軟體源列表
 echo "--- Updating software repositories, 正在更新軟體源 (apt update) ---"
 sudo apt update
 
-# 2. List apt list --upgradable
-"--- List software repositories,  列出所需更新軟體(apt list --upgradable) ---"
+# 2. 列出所需更新軟體 (已補上遺漏的 echo)
+echo "--- List software repositories, 列出所需更新軟體 (apt list --upgradable) ---"
 apt list --upgradable
 
-# 3. Upgrade existing software packages 升級現有軟體包
+# 3. 升級現有軟體包
 echo "--- Upgrading software packages, 正在升級軟體包 (apt upgrade) ---"
-sudo apt upgrade -y
+sudo -E apt upgrade -y $APT_OPTS
 
-# 4. Handle dependency updates 處理依賴關係更新 (發行版升級)
+# 4. 處理依賴關係更新
 echo "--- Handle dependency updates, 正在進行依賴關係升級 (dist-upgrade) ---"
-sudo apt-get dist-upgrade -y
+sudo -E apt-get dist-upgrade -y $APT_OPTS
 
-# 5. Clean up expired staging files 清理過期的暫存安裝檔
+# 5. 清理過期的暫存安裝檔
 echo "--- Clean up expired staging files, 正在清理暫存檔 (apt clean) ---"
 sudo apt-get clean
 
-# 6. Remove orphaned software packages that are no longer needed 移除不再需要的孤立軟體包
-echo "--- Remove orphaned software packages that are no longer needed, 正在移除自動安裝但不再需要的軟體 (autoremove) ---"
+# 6. 移除不再需要的孤立軟體包
+echo "--- Remove orphaned software packages, 正在移除自動安裝但不再需要的軟體 (autoremove) ---"
 sudo apt-get autoremove -y
 
-# 7. Check if the docker command exists 檢查 docker 指令是否存在
+# 7. 檢查 docker 指令是否存在
 if command -v docker &> /dev/null; then
     echo "--- Cleaning up unused Docker resources, 正在清理 Docker 無用資源 ---"
     sudo docker system prune -f
